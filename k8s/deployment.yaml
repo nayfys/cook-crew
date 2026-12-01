@@ -1,0 +1,50 @@
+# Místnosti žijí v paměti procesu -> přesně 1 replika, Recreate update.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cook-crew
+  namespace: cook-crew
+  labels:
+    app: cook-crew
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: cook-crew
+  template:
+    metadata:
+      labels:
+        app: cook-crew
+    spec:
+      containers:
+        - name: cook-crew
+          image: ghcr.io/USER/cook-crew:latest # uprav pri pushni na svuj registry
+          ports:
+            - containerPort: 3000
+              name: http
+          env:
+            - name: PORT
+              value: "3000"
+            - name: HOST
+              value: "0.0.0.0"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 3000
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 3000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
