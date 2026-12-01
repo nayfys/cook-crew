@@ -11,15 +11,20 @@ Kuchařská mapa má čtyři strany a každá strana má svou vlastní surovinu:
 | západ  | placka |
 | východ | sýr |
 
-Uprostřed je kuchyňský ostrov: prkena (krájení), sporáky (vaření, pozor na spálení),
-výdaj housky, skládací pult a dva výdejní okénka. Recepty vždy potřebují suroviny
-z více stran — bez spolupráce nic nesvaříš. Samehra funguje tak, že jeden kuchař
-oběhne celou mapu; ve dvou/třech/čtyřech se strany rozdělí a hází si suroviny (`Q`).
+Uprostřed je kuchyňský ostrov: skládací pult (pokrm se skládá **až po talíři**), dva výdejní
+okénka, hromada čistých talířů, dřez, výdaj housky a úložní pulty (`o`) na jednu surovinu.
+Recepty vždy potřebují suroviny z více stran — bez spolupráce nic nesvaříš. Když je hráčů
+víc, každého **osobní část mapy je zabarvená jeho barvou a ostatním uzamčená** — suroviny
+si musíte přehazovat (`Q`) nebo si je nosit až k ostrovu. Samehra funguje tak, že jeden
+kuchař oběhne celou mapu.
+
+Podaný pokrm vrátí do oběhu **špinavý talíř** — bez umytí v dřezu brzy dojdou čisté
+(6 talírou na kolo, stav vidíš v HUD). Uhnělé suroviny vyhoď do koše (`x`).
 
 ## Ovládání
 
 - **WASD / šipky** — pohyb (držení)
-- **E nebo mezerník** — akce: vzít / položit / krájet (3×) / vařit / složit pokrm / podat / vyhodit (stoupni na koš)
+- **E nebo mezerník** — akce: vzít / položit / krájet (3×) / vařit / složit pokrm / podat / vyhodit (stoupni na koš) / umýt talíř v dřezu (2× stisk)
 - **Q** — hoď surovinu ve směru, kam se díváš (přehrávání spoluhráčům)
 - mobil: dotyčný D-pad + tlačítka AKCE / HAZ
 
@@ -34,7 +39,7 @@ Ostatní počítače v síti hrají na `http://<TVOJE-IP>:3000` (server vypíše
 Vytvoř místnost, kód spoluhráčům stačí říct.
 
 ```sh
-npm test             # 20 testu enginu a rooms
+npm test             # 21 testu enginu a rooms
 ```
 
 ## Docker
