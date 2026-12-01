@@ -6,7 +6,7 @@ metadata:
   namespace: cook-crew
 spec:
   rules:
-    - host: cook.local # prejmenuj na svou domenu
+    - host: cook.kube # resolve pres /etc/hosts (127.0.0.1, v siti IP stroje)
       http:
         paths:
           - path: /

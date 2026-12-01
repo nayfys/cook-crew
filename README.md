@@ -62,15 +62,32 @@ git push -u origin main
 
 ```sh
 # 1) build + push obrazu
-docker build -t ghcr.io/<uzivatel>/cook-crew:latest .
-docker push ghcr.io/<uzivatel>/cook-crew:latest
+docker build -t ghcr.io/nayfys/cook-crew:latest .
+docker push ghcr.io/nayfys/cook-crew:latest
 
-# 2) uprav image v k8s/deployment.yaml a nasaď
+# 2) nasaď (namespace, deployment, service, ingress)
 kubectl apply -f k8s/
 
 # 3) hratelnost na jakeemukoliv pocitci site (NodePort)
 #    http://<IP-nodu>:30300
 ```
+
+### Adresa cook.kube (ingress, bez ciselneho portu)
+
+Lokalni cluster v kindu na to potrebuje mapovany port 80 a ingress controller:
+
+```sh
+# kind config: extraPortMappings 80->80, 443->443, 30300->30300
+kind create cluster --name cook --config k8s/kind-cook.yaml
+kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/deploy/static/provider/kind/deploy.yaml
+kubectl apply -f k8s/
+# resolve adresy (na kazdem pocitci, ktery chce hrat pres cook.kube):
+echo '127.0.0.1 cook.kube' | sudo tee -a /etc/hosts        # ten samov machine
+# jine pocitce v siti pouziji IP stroje: 192.168.x.x cook.kube
+```
+
+Pak staci otevrit **http://cook.kube** — ingress nginx presmeruje na Service:3000.
+Po restartu pocitace nabehne kind uzel (docker restart policy) i vsechno uvnitr samo.
 
 Místnosti drží v paměti procesu → deployment má `replicas: 1` a `strategy: Recreate`.
 Služba je `NodePort` (30300), volitelně `ingress.yaml`. `/healthz` čte readiness i liveness probe.

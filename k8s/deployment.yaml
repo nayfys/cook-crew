@@ -20,7 +20,8 @@ spec:
     spec:
       containers:
         - name: cook-crew
-          image: ghcr.io/USER/cook-crew:latest # uprav pri pushni na svuj registry
+          image: ghcr.io/nayfys/cook-crew:latest # localni image -> IfNotPresent
+          imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3000
               name: http
