@@ -1,35 +1,51 @@
 'use strict';
-// server/game/Kitchen.js — Overcooked-like engine, 4-way symmetric kitchen.
+// server/game/Kitchen.js — Overcooked-like engine, 4 quadrant kitchen.
 //
 // Map legend: # wall, . floor, T tomato(N), L lettuce(S), P patty(W), C cheese(E),
-// B cutting board, S stove, A assembly counter, V serving window,
-// u walkable bun spawn, x walkable trash (stand on it / face it).
-// Each side of the map owns one ingredient -> every recipe needs the other players.
+// B cutting board, S stove, A assembly counter, V serving window, D plate pile,
+// W wash sink, o counter (single-item shelf), u walkable bun spawn, x walkable trash.
+// Each side room belongs to one player slot -> when more players join, they MUST trade.
 const MAP = [
-  '#####################',
-  '#........TTT........#',
-  '#...................#',
-  '#...................#',
-  '#...................#',
-  '#.......#V.V#.......#',
-  '#P......Su.uS......C#',
-  '#P......A.x.A......C#',
-  '#P......Su.uS......C#',
-  '#.......#B.B#.......#',
-  '#...................#',
-  '#...................#',
-  '#...................#',
-  '#........LLL........#',
-  '#####################'
+  '#########################',
+  '####.......TTT.......####',
+  '####..B..........S...####',
+  '####.o.............o.####',
+  '####......x...x......####',
+  '##########.###.##########',
+  '#..B....#V.AVA.D#....B..#',
+  '#Px.....ou.....uo......C#',
+  '#P.........x.x.........C#',
+  '#P......ou.....uo.....xC#',
+  '#..S....#B.BSW.W#....S..#',
+  '##########.###.##########',
+  '####......x...x......####',
+  '####.o.............o.####',
+  '####..B..........S...####',
+  '####.......LLL.......####',
+  '#########################'
 ];
-const WALKABLE = ['.', 'u', 'x'];
-const COLS = 21, ROWS = 15, TILE = 32;
-const SPAWNS = [{ x: 4, y: 4 }, { x: 16, y: 4 }, { x: 4, y: 10 }, { x: 16, y: 10 }];
+const COLS = 25, ROWS = 17, TILE = 32;
+// room index of a tile: 0=N(p1), 1=E(p2), 2=S(p3), 3=W(p4), null = shared
+function roomOf(x, y) {
+  if (y >= 1 && y <= 4 && x >= 4 && x <= 20) return 0;
+  if (y >= 6 && y <= 10 && x >= 21) return 1;
+  if (y >= 12 && y <= 15 && x >= 4 && x <= 20) return 2;
+  if (y >= 6 && y <= 10 && x <= 3) return 3;
+  return null;
+}
+const SPAWNS = [{ x: 5, y: 2 }, { x: 22, y: 8 }, { x: 19, y: 14 }, { x: 2, y: 9 }];
 const COLORS = ['#3b82f6', '#ef4444', '#22c55e', '#eab308'];
-const SPAWN_ITEM = { T: 'tomato', L: 'lettuce', P: 'patty', C: 'cheese', U: 'bun' };
-const CHOP_HITS = 3, COOK_MS = 2500, BURN_MS = 6000;
-const MOVE_CD = 130, THROW_DIST = 7, THROW_MS = 250, ROUND_MS = 180000, TICK_MS = 50;
-const MAX_PLAYERS = 4, ORDER_SLOTS = 3;
+const SPAWN_ITEM = { T: 'tomato', L: 'lettuce', P: 'patty', C: 'cheese' };
+const CHOP_HITS = 3, COOK_MS = 2500, BURN_MS = 6000, WASH_MS = 1200;
+const MOVE_CD = 130, THROW_DIST = 8, THROW_MS = 250, ROUND_MS = 180000, TICK_MS = 50;
+const MAX_PLAYERS = 4, ORDER_SLOTS = 3, PLATES = 6;
+// which rooms each player may use, by player count
+const ACCESS = {
+  1: [[0, 1, 2, 3]],
+  2: [[0, 2], [1, 3]],
+  3: [[0, 2], [1], [3]],
+  4: [[0], [1], [2], [3]]
+};
 const RECIPES = [
   { name: 'Salat', items: ['tomato:ch', 'lettuce:ch'] },
   { name: 'Burger', items: ['patty:co', 'bun:raw', 'cheese:raw'] },
@@ -40,15 +56,17 @@ const RECIPES = [
 ];
 const KEY = (x, y) => x + ',' + y;
 const ikey = it => it.k + ':' + it.f;
+const WALK = ['.', 'u', 'x'];
 
 class Kitchen {
   constructor(roomId, io) {
     this.roomId = roomId; this.io = io;
-    this.state = 'lobby'; // lobby | countdown | playing | finished
+    this.state = 'lobby';
     this.players = {}; this.slot = 0;
     this.stations = new Map();
     this.loose = []; this.flying = [];
     this.orders = []; this.score = 0; this.served = 0;
+    this.clean = PLATES; this.dirty = 0;
     this.timeLeft = ROUND_MS; this.countdown = 3;
     this.tickInterval = null; this.countdownTimer = null;
     this.last = Date.now();
@@ -58,14 +76,17 @@ class Kitchen {
     this.stations = new Map();
     for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
       const c = MAP[y][x];
-      if ('TLC'.includes(c)) this.stations.set(KEY(x, y), { x, y, t: c });
-      else if (c === 'u') this.stations.set(KEY(x, y), { x, y, t: 'U' });
-      else if (c === 'x') this.stations.set(KEY(x, y), { x, y, t: 'X' });
-      else if (c === 'B') this.stations.set(KEY(x, y), { x, y, t: 'B', item: null, hits: 0 });
-      else if (c === 'S') this.stations.set(KEY(x, y), { x, y, t: 'S', item: null, cook: 0 });
-      else if (c === 'A') this.stations.set(KEY(x, y), { x, y, t: 'A', dish: [] });
-      else if (c === 'V') this.stations.set(KEY(x, y), { x, y, t: 'V' });
-      else if (c === 'X') this.stations.set(KEY(x, y), { x, y, t: 'X' });
+      const s = { x, y, room: roomOf(x, y) };
+      if ('TLC'.includes(c) || c === 'P') this.stations.set(KEY(x, y), Object.assign(s, { t: c }));
+      else if (c === 'u') this.stations.set(KEY(x, y), Object.assign(s, { t: 'U' }));
+      else if (c === 'x') this.stations.set(KEY(x, y), Object.assign(s, { t: 'X' }));
+      else if (c === 'B') this.stations.set(KEY(x, y), Object.assign(s, { t: 'B', item: null, hits: 0 }));
+      else if (c === 'S') this.stations.set(KEY(x, y), Object.assign(s, { t: 'S', item: null, cook: 0 }));
+      else if (c === 'A') this.stations.set(KEY(x, y), Object.assign(s, { t: 'A', dish: { plate: 0, items: [] } }));
+      else if (c === 'V') this.stations.set(KEY(x, y), Object.assign(s, { t: 'V' }));
+      else if (c === 'D') this.stations.set(KEY(x, y), Object.assign(s, { t: 'D' }));
+      else if (c === 'W') this.stations.set(KEY(x, y), Object.assign(s, { t: 'W', stage: 0, t_wait: 0 }));
+      else if (c === 'o') this.stations.set(KEY(x, y), Object.assign(s, { t: 'O', item: null }));
     }
   }
   addPlayer(id, name) {
@@ -76,11 +97,9 @@ class Kitchen {
     };
   }
   removePlayer(id) { delete this.players[id]; }
-  walk(x, y) { return x >= 0 && y >= 0 && x < COLS && y < ROWS && WALKABLE.includes(MAP[y][x]); }
-  facingStation(p) {
-    const s = this.stations.get(KEY(p.x + p.facing.x, p.y + p.facing.y));
-    return s || null;
-  }
+  walk(x, y) { return x >= 0 && y >= 0 && x < COLS && y < ROWS && WALK.includes(MAP[y][x]); }
+  facingStation(p) { return this.stations.get(KEY(p.x + p.facing.x, p.y + p.facing.y)) || null; }
+  canUse(p, s) { return s.room === null || (this.access && this.access[p.id] && this.access[p.id].includes(s.room)); }
   // ---- lifecycle -----------------------------------------------------------
   startCountdown() {
     if (this.state !== 'lobby') return;
@@ -93,11 +112,19 @@ class Kitchen {
     };
     this.countdownTimer = setTimeout(step, 1000);
   }
+  assignRooms() {
+    const ids = Object.keys(this.players).sort().slice(0, MAX_PLAYERS);
+    const acc = ACCESS[Math.min(ids.length, 4)] || ACCESS[4];
+    this.access = {};
+    ids.forEach((id, i) => { this.access[id] = (acc[i] || []).slice(); });
+  }
   begin() {
     this.stop();
     this.buildStations();
+    this.assignRooms();
     this.loose = []; this.flying = [];
     this.score = 0; this.served = 0; this.timeLeft = ROUND_MS;
+    this.clean = PLATES; this.dirty = 0;
     this.orders = Array.from({ length: ORDER_SLOTS }, () => this.randOrder());
     let i = 0;
     for (const p of Object.values(this.players)) {
@@ -119,7 +146,7 @@ class Kitchen {
   reset() {
     this.stop(); this.state = 'lobby';
     this.buildStations(); this.loose = []; this.flying = [];
-    this.score = 0; this.served = 0;
+    this.score = 0; this.served = 0; this.clean = PLATES; this.dirty = 0;
     let i = 0;
     for (const p of Object.values(this.players)) {
       const s = SPAWNS[i++ % MAX_PLAYERS];
@@ -136,28 +163,45 @@ class Kitchen {
   }
   evt(p, type, data) { this.io.to(this.roomId).emit('game:event', Object.assign({ playerId: p.id, type }, data)); }
   press(p) {
-    // picking up a loose item under your feet / in front of you has priority
     if (!p.carry) {
       const li = this.loose.findIndex(l => (l.x === p.x && l.y === p.y) || (l.x === p.x + p.facing.x && l.y === p.y + p.facing.y));
       if (li >= 0) { p.carry = this.loose[li].carry; this.loose.splice(li, 1); this.evt(p, 'grab'); return; }
     }
-    // walkable stations you are standing on (bun spawn, trash)
     const own = this.stations.get(KEY(p.x, p.y));
-    if (own && (MAP[own.y][own.x] === 'u' || MAP[own.y][own.x] === 'x')) {
+    if (own && this.canUse(p, own)) {
       if (own.t === 'X' && p.carry) { p.carry = null; this.evt(p, 'trash'); return; }
       if (own.t === 'U' && !p.carry) { p.carry = { kind: 'item', item: { k: 'bun', f: 'raw' } }; this.evt(p, 'grab'); return; }
     }
     const s = this.facingStation(p); if (!s) return;
+    if (!this.canUse(p, s)) { this.evt(p, 'locked'); return; }
     switch (s.t) {
-      case 'T': case 'L': case 'C': case 'P': case 'U':
+      case 'T': case 'L': case 'C': case 'P':
         if (!p.carry) { p.carry = { kind: 'item', item: { k: SPAWN_ITEM[s.t], f: 'raw' } }; this.evt(p, 'grab'); }
+        break;
+      case 'U':
+        if (!p.carry) { p.carry = { kind: 'item', item: { k: 'bun', f: 'raw' } }; this.evt(p, 'grab'); }
         break;
       case 'B': this.pressBoard(p, s); break;
       case 'S': this.pressStove(p, s); break;
       case 'A': this.pressAssembly(p, s); break;
       case 'V': this.pressServe(p, s); break;
-      case 'X': if (p.carry) { p.carry = null; this.evt(p, 'trash'); } break;
+      case 'D':
+        if (!p.carry && this.clean > 0) { this.clean--; p.carry = { kind: 'plate' }; this.evt(p, 'grab'); }
+        break;
+      case 'W': this.pressSink(p, s); break;
+      case 'O':
+        if (p.carry && p.carry.kind === 'item' && !s.item) { s.item = p.carry.item; p.carry = null; this.evt(p, 'place'); }
+        else if (!p.carry && s.item) { p.carry = { kind: 'item', item: s.item }; s.item = null; this.evt(p, 'grab'); }
+        break;
+      case 'X':
+        if (p.carry) { p.carry = null; this.evt(p, 'trash'); }
+        break;
     }
+  }
+  pressSink(p, s) {
+    if (p.carry) return;
+    if (s.stage === 0 && this.dirty > 0) { this.dirty--; s.stage = 1; s.t_wait = 0; this.evt(p, 'place'); }
+    else if (s.stage === 1 && s.t_wait >= WASH_MS) { s.stage = 0; this.clean++; this.evt(p, 'wash'); }
   }
   pressBoard(p, s) {
     if (p.carry && p.carry.kind === 'item' && !s.item) { s.item = p.carry.item; p.carry = null; this.evt(p, 'place'); return; }
@@ -172,11 +216,14 @@ class Kitchen {
     if (!p.carry && s.item) { p.carry = { kind: 'item', item: s.item }; s.item = null; s.cook = 0; this.evt(p, 'grab'); }
   }
   pressAssembly(p, s) {
+    const d = s.dish;
+    if (p.carry && p.carry.kind === 'plate' && !d.plate) { d.plate = 1; p.carry = null; this.evt(p, 'place'); return; }
     if (p.carry && p.carry.kind === 'item') {
-      if (s.dish.length < 4 && !s.dish.some(it => it.k === p.carry.item.k)) { s.dish.push(p.carry.item); p.carry = null; this.evt(p, 'place'); }
+      if (!d.plate) { this.evt(p, 'wrong'); return; } // talir musi byt prvni
+      if (d.items.length < 3 && !d.items.some(it => it.k === p.carry.item.k)) { d.items.push(p.carry.item); p.carry = null; this.evt(p, 'place'); }
       return;
     }
-    if (!p.carry && s.dish.length) { p.carry = { kind: 'dish', items: s.dish.splice(0, s.dish.length) }; this.evt(p, 'grab'); }
+    if (!p.carry && d.plate && d.items.length) { p.carry = { kind: 'dish', items: d.items }; d.plate = 0; d.items = []; this.evt(p, 'grab'); }
   }
   pressServe(p, s) {
     if (!p.carry || p.carry.kind !== 'dish') return;
@@ -186,6 +233,7 @@ class Kitchen {
     const o = this.orders[oi];
     this.served++; this.score += o.points;
     this.orders[oi] = this.randOrder();
+    this.dirty++;                       // spinavy talir se vraci do drezu
     p.carry = null;
     this.evt(p, 'score', { points: o.points, name: o.name });
   }
@@ -224,9 +272,11 @@ class Kitchen {
         p.facing = d;
         if (p.cd <= 0) {
           const nx = p.x + d.x, ny = p.y + d.y;
-          if (this.walk(nx, ny)) { p.x = nx; p.y = ny; p.cd = MOVE_CD; } else p.cd = 80;
+          if (this.walk(nx, ny)) { p.px = p.x; p.py = p.y; p.x = nx; p.y = ny; p.mt = 0; p.cd = MOVE_CD; }
+          else p.cd = 80;
         }
       }
+      if (p.mt !== undefined) p.mt += dt;
       if (!p.carry) {
         const li = this.loose.findIndex(l => l.x === p.x && l.y === p.y);
         if (li >= 0) { p.carry = this.loose[li].carry; this.loose.splice(li, 1); }
@@ -238,6 +288,7 @@ class Kitchen {
         if (s.cook >= BURN_MS) s.item.f = 'burnt';
         else if (s.cook >= COOK_MS && s.item.f === 'raw') s.item.f = 'co';
       }
+      if (s.t === 'W' && s.stage === 1) s.t_wait += dt;
     }
     for (let i = this.flying.length - 1; i >= 0; i--) {
       const f = this.flying[i]; f.t += dt;
@@ -247,16 +298,19 @@ class Kitchen {
   toState() {
     const players = {};
     for (const p of Object.values(this.players)) players[p.id] = {
-      id: p.id, name: p.name, color: p.color, x: p.x, y: p.y, facing: p.facing, carry: p.carry, ready: p.ready
+      id: p.id, name: p.name, color: p.color, x: p.x, y: p.y, px: p.px === undefined ? p.x : p.px, py: p.py === undefined ? p.y : p.py,
+      mt: p.mt || 0, facing: p.facing, carry: p.carry, ready: p.ready,
+      rooms: (this.access && this.access[p.id]) || [0, 1, 2, 3]
     };
     const stations = [];
     for (const s of this.stations.values()) stations.push({
-      x: s.x, y: s.y, t: s.t,
+      x: s.x, y: s.y, t: s.t, room: s.room,
       item: s.item || null, hits: s.hits || 0, cook: s.cook || 0,
-      dish: s.dish ? s.dish.slice() : null
+      dish: s.dish ? s.dish : null, stage: s.stage || 0, t_wait: s.t_wait || 0
     });
     return {
       state: this.state, timeLeft: this.timeLeft, score: this.score, served: this.served,
+      clean: this.clean, dirty: this.dirty,
       orders: this.orders, players, stations,
       loose: this.loose, flying: this.flying,
       map: MAP, cols: COLS, rows: ROWS, tile: TILE
@@ -264,4 +318,5 @@ class Kitchen {
   }
 }
 module.exports = Kitchen;
-module.exports.MAP = MAP; module.exports.COLS = COLS; module.exports.ROWS = ROWS; module.exports.RECIPES = RECIPES; module.exports.MAX_PLAYERS = MAX_PLAYERS;
+module.exports.MAP = MAP; module.exports.COLS = COLS; module.exports.ROWS = ROWS;
+module.exports.RECIPES = RECIPES; module.exports.MAX_PLAYERS = MAX_PLAYERS; module.exports.roomOf = roomOf;
