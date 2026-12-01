@@ -18,6 +18,8 @@ spec:
       labels:
         app: cook-crew
     spec:
+      imagePullSecrets:
+        - name: ghcr-pull # na lokalnim kindu staci `kind load`, secret muze chybet
       containers:
         - name: cook-crew
           image: ghcr.io/nayfys/cook-crew:latest # localni image -> IfNotPresent

@@ -1,0 +1,45 @@
+# Ingress pro skolni Rancher/k3s cluster (rancher.kube.sspu-opava.cz).
+# *.kube.sspu-opava.cz je wildcard DNS na ingress VIP clusteru.
+# Let's Encrypt cert vydava cert-manager pres HTTP-01 (Issuer nize, renewace probiha sama).
+# Nasazeni: kubectl apply -n cook-crew -f k8s/ingress-school.yaml
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: cook-acme
+  namespace: cook-crew
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    email: simonvavrla@gmail.com
+    privateKeySecretRef:
+      name: cook-acme-key
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: nginx
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: cook-crew
+  namespace: cook-crew
+  annotations:
+    kubernetes.io/tls-acme: "true"      # cert-manager shim postara o cert + obnovu
+    cert-manager.io/issuer: cook-acme
+spec:
+  ingressClassName: nginx
+  tls:
+    - secretName: cook.kube.sspu-opava.cz-tls
+      hosts:
+        - cook.kube.sspu-opava.cz
+  rules:
+    - host: cook.kube.sspu-opava.cz
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: cook-crew
+                port:
+                  number: 3000

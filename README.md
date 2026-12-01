@@ -72,7 +72,22 @@ kubectl apply -f k8s/
 #    http://<IP-nodu>:30300
 ```
 
-### Adresa cook.kube (ingress, bez ciselneho portu)
+### Skolni Rancher/k3s cluster (rancher.kube.sspu-opava.cz)
+
+Hra běží veřejně na **https://cook.kube.sspu-opava.cz** (wildcard DNS
+`*.kube.sspu-opava.cz` míří na ingress VIP, cert od Let's Encrypt vydává cert-manager).
+
+```sh
+# 1) v Rancher UI/API vytvorit Projekt + Namespace cook-crew (token 'standard user' umi create projects)
+# 2) pushnout image do GHCR a zpristupnit ji pres pull secret:
+docker push ghcr.io/<uzivatel>/cook-crew:latest
+kubectl -n cook-crew create secret docker-registry ghcr-pull \
+  --docker-server=ghcr.io --docker-username=<uzivatel> --docker-password=<pat>
+# 3) nasadit
+kubectl apply -n cook-crew -f k8s/deployment.yaml -f k8s/service.yaml -f k8s/ingress-school.yaml
+```
+
+### Adresa cook.kube (lokální kind, bez číselného portu)
 
 Lokalni cluster v kindu na to potrebuje mapovany port 80 a ingress controller:
 
